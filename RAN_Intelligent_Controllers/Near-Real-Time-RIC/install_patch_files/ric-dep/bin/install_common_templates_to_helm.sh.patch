@@ -1,5 +1,5 @@
 diff --git a/bin/install_common_templates_to_helm.sh b/bin/install_common_templates_to_helm.sh
-index d7328e4..47283c8 100755
+index d7328e4..c773034 100755
 --- a/bin/install_common_templates_to_helm.sh
 +++ b/bin/install_common_templates_to_helm.sh
 @@ -18,5 +18,8 @@
@@ -12,31 +12,48 @@ index d7328e4..47283c8 100755
 +fi
  eval $(helm env |grep HELM_REPOSITORY_CACHE) 
  echo ${HELM_REPOSITORY_CACHE}
-@@ -25,21 +28,31 @@ echo ${HELM_REPOSITORY_CACHE}
+@@ -25,21 +28,48 @@ echo ${HELM_REPOSITORY_CACHE}
  # so, we download it now before starting servecm, so that it's available when servecm
  # tries to start the chartmuseum binary
 -curl -LO https://get.helm.sh/chartmuseum-v0.15.0-linux-386.tar.gz
 -tar xzvf chartmuseum-v0.15.0-linux-386.tar.gz
 -chmod +x ./linux-386/chartmuseum
 -cp ./linux-386/chartmuseum /usr/local/bin
-+case "$(uname -m)" in
-+    x86_64) CHARTMUSEUM_ARCH=amd64 ;;
-+    aarch64) CHARTMUSEUM_ARCH=arm64 ;;
-+    i386|i686) CHARTMUSEUM_ARCH=386 ;;
-+    *) echo "Unsupported ChartMuseum architecture: $(uname -m)" >&2; exit 1 ;;
-+esac
-+CHARTMUSEUM_ARCHIVE="chartmuseum-v0.15.0-linux-${CHARTMUSEUM_ARCH}.tar.gz"
-+curl -fLO "https://get.helm.sh/${CHARTMUSEUM_ARCHIVE}" || exit 1
-+tar xzvf "$CHARTMUSEUM_ARCHIVE" || exit 1
-+install -m 0755 "./linux-${CHARTMUSEUM_ARCH}/chartmuseum" /usr/local/bin/chartmuseum || exit 1
++LISTENERS=$(ss -H -ltnp 'sport = :8879') || exit 1
++SERVECM_LOG="${HELM_REPOSITORY_CACHE}/servecm.log"
++if [ -n "$LISTENERS" ]; then
++    EXECUTABLE=""
++    if [[ "$LISTENERS" =~ pid=([0-9]+), ]]; then
++        PID=${BASH_REMATCH[1]}
++        EXECUTABLE=$(readlink "/proc/$PID/exe") || exit 1
++    fi
++    if [[ "${EXECUTABLE% (deleted)}" != /usr/local/bin/chartmuseum ]] ||
++        grep -vFq "pid=$PID," <<<"$LISTENERS" ||
++        ! grep -zFxq -- "${HELM_REPOSITORY_CACHE}/local/" "/proc/$PID/cmdline" ||
++        ! grep -zFxq -- --disable-statefiles "/proc/$PID/cmdline" ||
++        ! grep -zFxq -- --context-path=/charts "/proc/$PID/cmdline"; then
++        echo "ERROR: Port 8879 is already in use by a service outside the shared Helm chart cache." >&2
++        exit 1
++    fi
++    echo "Reusing ChartMuseum for the shared Helm chart cache."
++else
++    case "$(uname -m)" in
++        x86_64) CHARTMUSEUM_ARCH=amd64 ;;
++        aarch64) CHARTMUSEUM_ARCH=arm64 ;;
++        i386|i686) CHARTMUSEUM_ARCH=386 ;;
++        *) echo "Unsupported ChartMuseum architecture: $(uname -m)" >&2; exit 1 ;;
++    esac
++    CHARTMUSEUM_ARCHIVE="chartmuseum-v0.15.0-linux-${CHARTMUSEUM_ARCH}.tar.gz"
++    curl -fLO "https://get.helm.sh/${CHARTMUSEUM_ARCHIVE}" || exit 1
++    tar xzvf "$CHARTMUSEUM_ARCHIVE" || exit 1
++    install -m 0755 "./linux-${CHARTMUSEUM_ARCH}/chartmuseum" /usr/local/bin/chartmuseum || exit 1
 
 -nohup helm servecm --port=8879 --context-path=/charts --storage local --storage-local-rootdir $HELM_REPOSITORY_CACHE/local/ <<EOF &
-+mkdir -p "${HELM_REPOSITORY_CACHE}/local/" || exit 1
-+SERVECM_LOG="${HELM_REPOSITORY_CACHE}/servecm.log"
-+
-+nohup helm servecm --port=8879 --context-path=/charts --storage local --storage-local-rootdir "$HELM_REPOSITORY_CACHE/local/" --disable-statefiles >"$SERVECM_LOG" 2>&1 <<EOF &
++    mkdir -p "${HELM_REPOSITORY_CACHE}/local/" || exit 1
++    nohup helm servecm --port=8879 --context-path=/charts --storage local --storage-local-rootdir "$HELM_REPOSITORY_CACHE/local/" --disable-statefiles >"$SERVECM_LOG" 2>&1 <<EOF &
  yes
  EOF
++fi
 
 -CURL_CMD="curl --silent --output /dev/null  http://127.0.0.1:8879/charts"
 -`${CURL_CMD}`
@@ -49,7 +66,7 @@ index d7328e4..47283c8 100755
 +deadline=$((SECONDS + 60))
 +until curl --fail --silent --connect-timeout 2 --max-time 2 --output /dev/null http://127.0.0.1:8879/charts; do
 +    if (( SECONDS >= deadline )); then
-+        echo "servecm failed to become ready within 60 seconds (ChartMuseum: ${CHARTMUSEUM_ARCH}). Log: ${SERVECM_LOG}" >&2
++        echo "servecm failed to become ready within 60 seconds. Log: ${SERVECM_LOG}" >&2
 +        tail -n 40 "$SERVECM_LOG" >&2
 +        exit 1
 +    fi
@@ -57,7 +74,7 @@ index d7328e4..47283c8 100755
 +    sleep 2
  done
  echo "servcm up and running"
-@@ -50,8 +63,8 @@ mkdir -p "${HELM_REPOSITORY_CACHE}/local/"
+@@ -50,8 +80,8 @@ mkdir -p "${HELM_REPOSITORY_CACHE}/local/"
 
  export COMMON_CHART_VERSION=$(cat ../ric-common/Common-Template/helm/ric-common/Chart.yaml | grep version | awk '{print $2}')
 -helm package -d /tmp ../ric-common/Common-Template/helm/ric-common

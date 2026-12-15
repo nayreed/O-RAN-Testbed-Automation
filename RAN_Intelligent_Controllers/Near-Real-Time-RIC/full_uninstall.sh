@@ -116,6 +116,16 @@ if [ "$USE_SYSTEMCTL" = true ]; then
     fi
 fi
 
+# Stop the current installation's ChartMuseum before stopping Docker
+if command -v docker &>/dev/null && sudo docker inspect chartmuseum &>/dev/null; then
+    if [ "$(sudo docker inspect --format '{{range .Mounts}}{{if eq .Destination "/charts"}}{{.Source}}{{end}}{{end}}' chartmuseum)" != "$SCRIPT_DIR/charts" ]; then
+        echo "ERROR: ChartMuseum container is not using the current repository's charts directory." >&2
+        exit 1
+    fi
+    sudo docker stop chartmuseum || exit 1
+    sudo docker rm chartmuseum 2>/dev/null || true
+fi
+
 ./install_scripts/stop_e2sim.sh
 
 echo
@@ -151,13 +161,6 @@ sudo apt-get autoremove -y
 echo
 echo
 echo "Stopping and removing existing Kubernetes installations..."
-
-# Stop and remove ChartMuseum container if Docker is installed
-if command -v docker &>/dev/null; then
-    echo "Stopping ChartMuseum container..."
-    docker stop chartmuseum 2>/dev/null || true
-    docker rm -f chartmuseum 2>/dev/null || true
-fi
 
 # Stop and remove all Docker containers if Docker is installed
 if command -v docker &>/dev/null; then

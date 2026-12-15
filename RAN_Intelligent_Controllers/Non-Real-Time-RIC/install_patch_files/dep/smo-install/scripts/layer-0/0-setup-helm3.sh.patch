@@ -1,5 +1,5 @@
 diff --git a/smo-install/scripts/layer-0/0-setup-helm3.sh b/smo-install/scripts/layer-0/0-setup-helm3.sh
-index 5932be9..0c00600 100755
+index 5932be9..5229c16 100755
 --- a/smo-install/scripts/layer-0/0-setup-helm3.sh
 +++ b/smo-install/scripts/layer-0/0-setup-helm3.sh
 @@ -25,4 +25,15 @@
@@ -52,12 +52,29 @@ index 5932be9..0c00600 100755
 +elif helm plugin list | awk '{print $1}' | grep -w -q "cm-push"; then
      echo "Helm cm-push plugin is already installed. Skipping installation."
  else
-@@ -90,9 +117,16 @@ else
-     helm plugin install ../../onap_oom/kubernetes/helm/plugins/undeploy/
+@@ -83,16 +110,29 @@ fi
+
+ cd $SCRIPT_PATH
+-# Check whether undeploy and deploy plugins are installed by comparing exact name and if not install them
+-if helm plugin list | awk '{print $1}' | grep -w -q "undeploy"; then
++# Ensure the Helm plugins point to the current dependency repository
++HELM_PLUGINS=$(helm env HELM_PLUGINS) || exit 1
++UNDEPLOY_PLUGIN=$(realpath ../../onap_oom/kubernetes/helm/plugins/undeploy) || exit 1
++if [ "$HELM_PLUGINS/undeploy" -ef "$UNDEPLOY_PLUGIN" ]; then
+     echo "Helm undeploy plugin is already installed. Skipping installation."
+ else
+-    echo "Helm undeploy plugin is not installed. Installing undeploy plugin ..."
+-    helm plugin install ../../onap_oom/kubernetes/helm/plugins/undeploy/
++    if [ -L "$HELM_PLUGINS/undeploy" ]; then
++        unlink "$HELM_PLUGINS/undeploy" || exit 1
++    elif [ -e "$HELM_PLUGINS/undeploy" ]; then
++        helm plugin uninstall undeploy || exit 1
++    fi
++    echo "Installing Helm undeploy plugin..."
++    helm plugin install "$UNDEPLOY_PLUGIN" || exit 1
  fi
 -if helm plugin list | awk '{print $1}' | grep -w -q "deploy"; then
 +DEPLOY_PLUGIN=$(realpath ../../onap_oom/kubernetes/helm/plugins/deploy) || exit 1
-+HELM_PLUGINS=$(helm env HELM_PLUGINS) || exit 1
 +if [ "$HELM_PLUGINS/deploy" -ef "$DEPLOY_PLUGIN" ]; then
      echo "Helm deploy plugin is already installed. Skipping installation."
  else
@@ -68,11 +85,11 @@ index 5932be9..0c00600 100755
 +    elif [ -e "$HELM_PLUGINS/deploy" ]; then
 +        helm plugin uninstall deploy || exit 1
 +    fi
-+    echo "Installing the Helm deploy plugin from this checkout..."
++    echo "Installing Helm deploy plugin..."
 +    helm plugin install "$DEPLOY_PLUGIN" || exit 1
  fi
 
-@@ -102,3 +136,3 @@ helm repo add strimzi https://strimzi.io/charts/
+@@ -102,3 +142,3 @@ helm repo add strimzi https://strimzi.io/charts/
  helm repo add openebs https://openebs.github.io/openebs
  helm repo add mariadb-operator https://helm.mariadb.com/mariadb-operator
 -helm repo update

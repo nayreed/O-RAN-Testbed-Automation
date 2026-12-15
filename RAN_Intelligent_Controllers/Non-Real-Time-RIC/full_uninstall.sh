@@ -70,6 +70,37 @@ fi
 ./install_scripts/start_sudo_refresh.sh
 trap './install_scripts/stop_sudo_refresh.sh 2>/dev/null || true' EXIT
 
+# Stop only the current installation's ChartMuseum
+if command -v ss &>/dev/null; then
+    LISTENERS=$(sudo ss -H -ltnp 'sport = :18080') || exit 1
+    if [[ "$LISTENERS" =~ pid=([0-9]+), ]]; then
+        PID=${BASH_REMATCH[1]}
+        CHARTMUSEUM_EXE=$(sudo readlink "/proc/$PID/exe")
+        CHARTMUSEUM_EXE=${CHARTMUSEUM_EXE% (deleted)}
+        if [[ "$CHARTMUSEUM_EXE" == "$SCRIPT_DIR/dep/.chartmuseum/chartmuseum" ||
+            "$CHARTMUSEUM_EXE" == /usr/local/bin/chartmuseum ]] &&
+            ! grep -vFq "pid=$PID," <<<"$LISTENERS" &&
+            sudo grep -zFxq -- "--storage-local-rootdir=$SCRIPT_DIR/dep/chartstorage" "/proc/$PID/cmdline"; then
+            echo "Stopping ChartMuseum..."
+            if ! sudo kill "$PID"; then
+                echo "ERROR: Could not stop ChartMuseum on port 18080." >&2
+                exit 1
+            fi
+            DEADLINE=$((SECONDS + 10))
+            while sudo ss -H -ltnp 'sport = :18080' | grep -Fq "pid=$PID,"; do
+                if [ "$SECONDS" -ge "$DEADLINE" ]; then
+                    echo "ERROR: ChartMuseum did not release port 18080." >&2
+                    exit 1
+                fi
+                sleep 1
+            done
+        elif [[ "$CHARTMUSEUM_EXE" == */dep/.chartmuseum/chartmuseum ]]; then
+            echo "ERROR: Port 18080 is in use by ChartMuseum from another installation." >&2
+            exit 1
+        fi
+    fi
+fi
+
 # Detect if systemctl is available
 USE_SYSTEMCTL=false
 if command -v systemctl >/dev/null 2>&1; then

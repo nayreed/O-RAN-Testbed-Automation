@@ -37,9 +37,15 @@ set -e
 PORT=8090
 CONTAINER_NAME="chartmuseum"
 IMAGE="chartmuseum/chartmuseum:latest"
-STORAGE_DIR="$(pwd)/charts"
+STORAGE_DIR="$(pwd -P)/charts"
 
 # Check if the container is already running
+if [ -n "$(docker ps -aq -f name=^/${CONTAINER_NAME}$)" ]; then
+    if [ "$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/charts"}}{{.Source}}{{end}}{{end}}' "$CONTAINER_NAME")" != "$STORAGE_DIR" ]; then
+        echo "ERROR: ChartMuseum container is not using the current repository's charts directory." >&2
+        exit 1
+    fi
+fi
 if [ $(docker ps -q -f name=^/${CONTAINER_NAME}$ | wc -l) -eq 1 ]; then
     echo "Container '${CONTAINER_NAME}' is already running."
 elif [ $(docker ps -aq -f name=^/${CONTAINER_NAME}$ | wc -l) -eq 1 ]; then
